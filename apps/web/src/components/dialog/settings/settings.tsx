@@ -3,10 +3,12 @@ import {
 	ArrowClockwiseIcon,
 	BellRingingIcon,
 	ChartBarIcon,
+	ClipboardIcon,
 	DeviceMobileIcon,
 	EnvelopeSimpleIcon,
 	FloppyDiskIcon,
 	HardDrivesIcon,
+	KeyIcon,
 	LinuxLogoIcon,
 	LockSimpleIcon,
 	SignOutIcon,
@@ -43,6 +45,7 @@ const tabs = [
 	{ id: "account", label: "Account", icon: UserIcon },
 	{ id: "preferences", label: "Preferences", icon: SlidersIcon },
 	{ id: "security", label: "Security", icon: LockSimpleIcon },
+	{ id: "api-tokens", label: "API tokens", icon: KeyIcon },
 ] as const;
 
 type TabId = (typeof tabs)[number]["id"];
@@ -734,10 +737,228 @@ function SecurityPanel() {
 	);
 }
 
+type ApiToken = {
+	id: string;
+	name: string;
+	prefix: string;
+	created_at: string;
+	last_used_at: string | null;
+	revoked_at: string | null;
+	created_by: { name: string | null; username: string };
+};
+
+function formatDate(value: string): string {
+	return new Date(value).toLocaleString(undefined, {
+		month: "short",
+		day: "numeric",
+		year: "numeric",
+		hour: "2-digit",
+		minute: "2-digit",
+	});
+}
+
+// Tokens for other servers (e.g. herdr) to use /api/integration/v1.
+function ApiTokensPanel() {
+	const [tokens, setTokens] = useState<ApiToken[]>([]);
+	const [loading, setLoading] = useState(true);
+	const [name, setName] = useState("");
+	const [creating, setCreating] = useState(false);
+	const [created, setCreated] = useState<{ name: string; token: string } | null>(
+		null,
+	);
+	const [confirming, setConfirming] = useState<string | null>(null);
+
+	const headers = () => ({
+		Authorization: `Bearer ${localStorage.getItem("token")}`,
+		"Content-Type": "application/json",
+	});
+
+	async function fetchTokens() {
+		try {
+			const res = await fetch("/api/api-tokens", { headers: headers() });
+			if (res.ok) setTokens((await res.json()).data);
+		} finally {
+			setLoading(false);
+		}
+	}
+
+	async function createToken(e: React.FormEvent<HTMLFormElement>) {
+		e.preventDefault();
+		setCreating(true);
+		try {
+			const res = await fetch("/api/api-tokens", {
+				method: "POST",
+				headers: headers(),
+				body: JSON.stringify({ name }),
+			});
+			const body = await res.json();
+			if (!res.ok) {
+				toast.error("Failed to create token", { description: body.error });
+				return;
+			}
+			setCreated({ name: body.name, token: body.token });
+			setName("");
+			fetchTokens();
+		} finally {
+			setCreating(false);
+		}
+	}
+
+	async function revokeToken(id: string) {
+		setConfirming(null);
+		const res = await fetch(`/api/api-tokens/${id}/revoke`, {
+			method: "POST",
+			headers: headers(),
+		});
+		if (res.ok) {
+			toast.success("Token revoked");
+			fetchTokens();
+		} else {
+			const err = await res.json();
+			toast.error("Failed to revoke token", { description: err.error });
+		}
+	}
+
+	useEffect(() => {
+		fetchTokens();
+	}, []);
+
+	return (
+		<div className="flex flex-col gap-4">
+			<div>
+				<p className="mb-1">API tokens</p>
+				<p className="text-xs text-muted-foreground">
+					Let other servers read agents, jobs and backups, and start backups,
+					through /api/integration/v1. Send the token as a Bearer token.
+				</p>
+			</div>
+
+			<form onSubmit={createToken} className="flex gap-2 items-end">
+				<div className="flex flex-col gap-1.5 flex-1">
+					<Label htmlFor="api-token-name">Name</Label>
+					<Input
+						id="api-token-name"
+						placeholder="e.g. herdr"
+						value={name}
+						onChange={(e) => setName(e.target.value)}
+					/>
+				</div>
+				<Button type="submit" disabled={creating || !name.trim()}>
+					<KeyIcon />
+					{creating ? "Creating…" : "Create token"}
+				</Button>
+			</form>
+
+			{created && (
+				<Card size="sm" className="w-full">
+					<CardContent className="flex flex-col gap-2">
+						<span className="text-sm font-medium">
+							Token for {created.name}
+						</span>
+						<span className="text-xs text-muted-foreground">
+							Copy it now. It is not shown again.
+						</span>
+						<div className="flex gap-2 items-center">
+							<code className="text-xs bg-muted px-2 py-1.5 flex-1 break-all">
+								{created.token}
+							</code>
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								onClick={() => {
+									navigator.clipboard.writeText(created.token);
+									toast.success("Copied to clipboard");
+								}}
+							>
+								<ClipboardIcon />
+								Copy
+							</Button>
+						</div>
+						<Button
+							type="button"
+							variant="ghost"
+							size="sm"
+							className="self-end"
+							onClick={() => setCreated(null)}
+						>
+							Done
+						</Button>
+					</CardContent>
+				</Card>
+			)}
+
+			{loading ? (
+				<div className="text-sm text-muted-foreground">Loading tokens…</div>
+			) : tokens.length === 0 ? (
+				<div className="text-sm text-muted-foreground">No API tokens.</div>
+			) : (
+				<div className="flex flex-col gap-2">
+					{tokens.map((t) => (
+						<Card key={t.id} size="sm" className="w-full">
+							<CardContent className="flex items-center justify-between gap-4 w-full">
+								<div className="flex flex-col gap-1 min-w-0">
+									<div className="flex items-center gap-2">
+										<span className="text-sm font-medium">{t.name}</span>
+										<code className="text-xs text-muted-foreground">
+											{t.prefix}…
+										</code>
+										{t.revoked_at && (
+											<span className="text-xs text-destructive">Revoked</span>
+										)}
+									</div>
+									<span className="text-xs text-muted-foreground">
+										Created {formatDate(t.created_at)} by{" "}
+										{t.created_by.name ?? t.created_by.username} ·{" "}
+										{t.last_used_at
+											? `Last used ${formatDate(t.last_used_at)}`
+											: "Never used"}
+									</span>
+								</div>
+								{!t.revoked_at &&
+									(confirming === t.id ? (
+										<div className="flex gap-2 shrink-0">
+											<Button
+												variant="ghost"
+												size="sm"
+												onClick={() => setConfirming(null)}
+											>
+												Cancel
+											</Button>
+											<Button
+												variant="destructive"
+												size="sm"
+												onClick={() => revokeToken(t.id)}
+											>
+												<XSquareIcon />
+												Confirm revoke
+											</Button>
+										</div>
+									) : (
+										<Button
+											variant="destructive"
+											size="sm"
+											className="shrink-0"
+											onClick={() => setConfirming(t.id)}
+										>
+											<XSquareIcon />
+											Revoke
+										</Button>
+									))}
+							</CardContent>
+						</Card>
+					))}
+				</div>
+			)}
+		</div>
+	);
+}
+
 const panels: Record<TabId, React.FC> = {
 	account: AccountPanel,
 	preferences: PreferencesPanel,
 	security: SecurityPanel,
+	"api-tokens": ApiTokensPanel,
 };
 
 export default function SettingsDialog({

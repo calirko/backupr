@@ -28,6 +28,7 @@ model User {
   agentCodes        AgentCode[]
   triggeredBackups  Backup[]
   pushSubscriptions PushSubscription[]
+  apiTokens         ApiToken[]
 
   @@map("users")
 }
@@ -43,6 +44,25 @@ model UserSession {
   updated_at DateTime @updatedAt
 
   @@map("user_sessions")
+}
+
+// A token for server-to-server access to /api/integration/v1 (e.g. herdr).
+// Only the SHA-256 of the token is stored; the token is shown once.
+model ApiToken {
+  id            String    @id @default(uuid())
+  name          String
+  token_hash    String    @unique
+  /// First characters of the token, to tell tokens apart in the list.
+  prefix        String
+  created_by_id String
+  created_by    User      @relation(fields: [created_by_id], references: [id])
+  created_at    DateTime  @default(now())
+  last_used_at  DateTime?
+  revoked_at    DateTime?
+
+  backups Backup[]
+
+  @@map("api_tokens")
 }
 
 // a browser's Web Push subscription, one per browser profile
@@ -156,6 +176,8 @@ model Backup {
   completed_at      DateTime?    @updatedAt
   triggered_by_id   String? // user who started it on demand; null for scheduled runs
   triggered_by      User?        @relation(fields: [triggered_by_id], references: [id])
+  triggered_by_token_id String? // API token that started it through the integration API
+  triggered_by_token    ApiToken? @relation(fields: [triggered_by_token_id], references: [id])
   notified_at       DateTime? // result notification sent; claimed once so it isn't sent twice
 
   @@map("backups")

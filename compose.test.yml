@@ -1,0 +1,19 @@
+# Throwaway Postgres for the server tests. Started and torn down by
+# scripts/test.ts. No volume, different port from any dev database.
+name: backupr-test
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: backupr
+      POSTGRES_PASSWORD: backupr
+      POSTGRES_DB: backupr_test
+    ports:
+      - "55433:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U backupr -d backupr_test"]
+      interval: 2s
+      timeout: 2s
+      retries: 30

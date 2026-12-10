@@ -3,10 +3,8 @@ import { websocket } from "hono/bun";
 import { bodyLimit } from "hono/body-limit";
 import { compress } from "hono/compress";
 import { secureHeaders } from "hono/secure-headers";
-import { Prisma } from "../prisma/generated/prisma/client";
 import { ensureBucket } from "./lib/storage";
-import { QueryError } from "./lib/query";
-import { HttpError } from "./lib/validate";
+import { handleError } from "./lib/errors";
 import { scheduler } from "./scheduler";
 import { initAgentStatusTracking } from "./agent-status";
 import { registerNotificationTasks } from "./notifications";
@@ -19,6 +17,8 @@ import backupJobRoutes from "./routes/backup-jobs";
 import backupRoutes from "./routes/backups";
 import generalRoutes from "./routes/general";
 import notificationRoutes from "./routes/notifications";
+import apiTokenRoutes from "./routes/api-tokens";
+import integrationRoutes from "./routes/integration";
 
 const MAX_BODY_BYTES = 1024 * 1024;
 
@@ -52,30 +52,7 @@ app.use(
 	}),
 );
 
-app.onError((err, c) => {
-	if (err instanceof HttpError) {
-		return c.json({ error: err.message }, err.status);
-	}
-	if (err instanceof QueryError) {
-		return c.json({ error: err.message }, 400);
-	}
-	if (err instanceof Prisma.PrismaClientKnownRequestError) {
-		switch (err.code) {
-			case "P2025":
-				return c.json({ error: "Not found" }, 404);
-			case "P2002":
-				return c.json({ error: "A record with that value already exists" }, 409);
-			case "P2003":
-				return c.json({ error: "Referenced record does not exist" }, 400);
-		}
-	}
-	if (err instanceof Prisma.PrismaClientValidationError) {
-		return c.json({ error: "Invalid request" }, 400);
-	}
-
-	console.error(`[http] ${c.req.method} ${c.req.path} failed:`, err);
-	return c.json({ error: "Internal server error" }, 500);
-});
+app.onError(handleError);
 
 app.notFound((c) => c.json({ error: "Not found" }, 404));
 
@@ -86,6 +63,8 @@ backupJobRoutes(app);
 backupRoutes(app);
 generalRoutes(app);
 notificationRoutes(app);
+apiTokenRoutes(app);
+integrationRoutes(app);
 
 app.get("/api/agent/ws", upgradeAgentWebSocket);
 app.get("/api/web/ws", upgradeWebWebSocket);

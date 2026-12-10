@@ -232,6 +232,8 @@ export async function initBackup(
 	jobId: string,
 	options?: {
 		force?: boolean; // If true, allow backup even if job is inactive
+		/** API token that asked for it through the integration API. */
+		triggeredByTokenId?: string;
 	},
 	triggeredById?: string,
 ): Promise<{ backupId: string; jobId: string }> {
@@ -269,6 +271,7 @@ export async function initBackup(
 			requires_password: job.use_password,
 			started_at: new Date(),
 			triggered_by_id: triggeredById,
+			triggered_by_token_id: options?.triggeredByTokenId,
 		},
 	});
 

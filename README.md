@@ -120,6 +120,32 @@ See `apps/agent/README.md` for building individual targets manually with `cargo 
 
 ---
 
+## Integration API
+
+Other servers (such as herdr) use `/api/integration/v1` to read agents, jobs and backups, and to start a backup. Create a token in **Settings > API tokens**; it is shown once and stored only as a SHA-256 hash. Send it as `Authorization: Bearer bkp_...`. These routes accept only API tokens, and the panel's routes never accept them.
+
+| Method | Path | Returns |
+|---|---|---|
+| GET | `/agents` | `{ data: [{ id, name, is_active, online, hostname, agent_version, last_seen_at }] }` |
+| GET | `/agents/:id/jobs` | `{ data: [job] }` |
+| GET | `/jobs/:id` | `job` plus `agent_online` |
+| POST | `/jobs/:id/backups` | `201` and the new `backup` (the agent queues it behind a running one) |
+| GET | `/backups/:id` | `backup` |
+
+- `job`: `{ id, agent_id, name, cron, files, is_active, last_backup, last_success }` (both `backup` or null).
+- `backup`: `{ id, job_id, status, size_bytes, error, started_at, completed_at, triggered_by: { kind, name } }`. `status` is `pending`, `in_progress`, `completed` or `failed`; `completed_at` is null until it is finished; `kind` is `api_token`, `user` or `schedule`.
+- Errors are `{ error, message }` with a stable code: `unauthorized` (401), `agent_not_found`, `job_not_found`, `backup_not_found` (404), `job_inactive`, `agent_offline` (409), `rate_limited` (429), `start_failed` (500).
+- Within v1, fields are only added, never renamed or removed.
+
+## Tests
+
+```bash
+bun run test               # starts a throwaway Postgres (compose.test.yml), migrates, runs bun test
+bun run test integration   # only test files matching "integration"
+```
+
+---
+
 ## Tech stack
 
 | Layer | Tech |
