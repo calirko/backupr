@@ -51,7 +51,13 @@ impl ConfigManager {
     }
 
     pub async fn update(partial: AgentConfig) -> Result<AgentConfig> {
-        let mut current = Self::load().await?;
+        // No file yet (first pairing): start empty, without load()'s
+        // "run agent setup" hint, which is what's running right now.
+        let mut current = if Self::config_path().exists() {
+            Self::load().await?
+        } else {
+            AgentConfig::default()
+        };
 
         // Merge: only overwrite fields that are Some in partial
         if partial.server_url.is_some() {

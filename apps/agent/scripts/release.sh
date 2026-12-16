@@ -29,6 +29,11 @@ FILES=(
     "$OUT/backupr-tray-x86_64-windows.exe"
     "$OUT/backupr-tray-i686-windows.exe"
 )
+# Published and signed like the rest, but not built by us, so they don't embed
+# our version string.
+EXTRA_FILES=(
+    "$OUT/7za.exe"
+)
 
 echo "Version : $VERSION"
 echo "Tag     : $TAG"
@@ -48,7 +53,7 @@ else
     echo ""
 fi
 
-for f in "${FILES[@]}"; do
+for f in "${FILES[@]}" "${EXTRA_FILES[@]}"; do
     if [[ ! -f "$f" ]]; then
         echo "Missing: $f"
         echo "Run scripts/build-all.sh first (or drop --no-build)."
@@ -106,7 +111,7 @@ fi
 
 echo "Signing binaries with $SIGNING_KEY..."
 SIG_FILES=()
-for f in "${FILES[@]}"; do
+for f in "${FILES[@]}" "${EXTRA_FILES[@]}"; do
     sig="$f.sig"
     openssl pkeyutl -sign -inkey "$SIGNING_KEY" -rawin -in "$f" -out "$sig"
     SIG_FILES+=("$sig")
@@ -125,7 +130,7 @@ echo "Creating release $TAG..."
 gh release create "$TAG" \
     --title "$TITLE" \
     --notes "Backupr $TAG" \
-    "${FILES[@]}" "${SIG_FILES[@]}"
+    "${FILES[@]}" "${EXTRA_FILES[@]}" "${SIG_FILES[@]}"
 
 echo ""
 echo "Released: $TAG"

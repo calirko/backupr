@@ -1,4 +1,9 @@
-import { ClipboardIcon, KeyIcon, XSquareIcon } from "@phosphor-icons/react";
+import {
+	ClipboardIcon,
+	KeyIcon,
+	TerminalWindowIcon,
+	XSquareIcon,
+} from "@phosphor-icons/react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -43,6 +48,8 @@ export default function AgentCodeDialog({
 }): React.JSX.Element {
 	const [data, setData] = useState({
 		agentCode: "",
+		installCommand: "",
+		installCommandLegacy: "",
 		expiresAt: new Date(),
 	});
 	const [loading, setLoading] = useState(true);
@@ -94,6 +101,8 @@ export default function AgentCodeDialog({
 			if (response.ok) {
 				setData({
 					agentCode: result.agent_code,
+					installCommand: result.install_command ?? "",
+					installCommandLegacy: result.install_command_legacy ?? "",
 					expiresAt: new Date(result.expires_at),
 				});
 			} else {
@@ -134,6 +143,11 @@ export default function AgentCodeDialog({
 		</NoticeCard>
 	);
 
+	function copy(text: string, what: string) {
+		navigator.clipboard.writeText(text);
+		toast(`${what} copied to clipboard`);
+	}
+
 	const primaryAction = needsConfirm ? (
 		<Button disabled={loading} onClick={fetchAgentCode}>
 			<KeyIcon />
@@ -141,16 +155,11 @@ export default function AgentCodeDialog({
 		</Button>
 	) : (
 		<Button
-			disabled={loading || !data.agentCode}
-			onClick={() => {
-				navigator.clipboard.writeText(data.agentCode);
-				toast("Copied to clipboard", {
-					description: data.agentCode,
-				});
-			}}
+			disabled={loading || !data.installCommand}
+			onClick={() => copy(data.installCommand, "Install command")}
 		>
-			<ClipboardIcon />
-			Copy to Clipboard
+			<TerminalWindowIcon />
+			Copy Install Command
 		</Button>
 	);
 
@@ -161,16 +170,69 @@ export default function AgentCodeDialog({
 	) : needsConfirm ? (
 		warning
 	) : (
-		<div className="space-y-2">
+		<div className="space-y-3">
 			{warning}
-			<div className="space-y-1.5">
-				<Textarea
-					readOnly
-					placeholder="Agent code"
-					value={data.agentCode}
-					className="h-25 resize-none break-all"
-				/>
-			</div>
+			{data.installCommand && (
+				<div className="space-y-1.5">
+					<p className="text-sm">
+						On the Windows machine, paste this into PowerShell{" "}
+						<strong>as Administrator</strong>. It installs the agent, pairs it
+						and starts it:
+					</p>
+					<Textarea
+						readOnly
+						value={data.installCommand}
+						onFocus={(e) => e.currentTarget.select()}
+						className="h-25 resize-none break-all font-mono text-xs"
+					/>
+					<details className="text-muted-foreground text-xs">
+						<summary className="cursor-pointer">
+							Windows 7 / 8 / Server 2016 or older
+						</summary>
+						<div className="mt-1.5 space-y-1.5">
+							<p>These have no curl.exe; use this instead:</p>
+							<Textarea
+								readOnly
+								value={data.installCommandLegacy}
+								onFocus={(e) => e.currentTarget.select()}
+								className="h-25 resize-none break-all font-mono text-xs"
+							/>
+							<Button
+								variant="outline"
+								size="sm"
+								onClick={() => copy(data.installCommandLegacy, "Install command")}
+							>
+								<ClipboardIcon />
+								Copy
+							</Button>
+						</div>
+					</details>
+				</div>
+			)}
+			<details className="text-muted-foreground text-xs">
+				<summary className="cursor-pointer">Agent code only</summary>
+				<div className="mt-1.5 space-y-1.5">
+					<p>
+						For re-pairing an installed agent:{" "}
+						<code>backupr-agent.exe install &lt;code&gt;</code>
+					</p>
+					<Textarea
+						readOnly
+						placeholder="Agent code"
+						value={data.agentCode}
+						onFocus={(e) => e.currentTarget.select()}
+						className="h-20 resize-none break-all font-mono text-xs"
+					/>
+					<Button
+						variant="outline"
+						size="sm"
+						onClick={() => copy(data.agentCode, "Agent code")}
+					>
+						<ClipboardIcon />
+						Copy
+					</Button>
+				</div>
+			</details>
 			{data.expiresAt && (
 				<p className="text-muted-foreground text-xs">
 					This code will expire at {data.expiresAt.toLocaleString()}.
@@ -185,7 +247,7 @@ export default function AgentCodeDialog({
 				<DrawerContent>
 					<DrawerHeader>
 						<DrawerTitle>Agent Code</DrawerTitle>
-						<DrawerDescription>Manage the agent's code.</DrawerDescription>
+						<DrawerDescription>Install and pair this agent.</DrawerDescription>
 					</DrawerHeader>
 					<span className="px-4">{content}</span>
 					<DrawerFooter>
@@ -207,7 +269,7 @@ export default function AgentCodeDialog({
 			<DialogContent>
 				<DialogHeader>
 					<DialogTitle>Agent Code</DialogTitle>
-					<DialogDescription>Manage the agent's code.</DialogDescription>
+					<DialogDescription>Install and pair this agent.</DialogDescription>
 				</DialogHeader>
 				{content}
 				<DialogFooter>

@@ -113,4 +113,10 @@ build_agent_win7 i686-win7-windows-gnu   i686   backupr-agent-i686-win7-windows.
 build_tray  x86_64-pc-windows-gnu    backupr-tray-x86_64-windows.exe
 build_tray  i686-pc-windows-gnu      backupr-tray-i686-windows.exe
 
+# 7-Zip standalone console build (7za.exe, 32-bit: runs on every Windows).
+# `agent install` puts it next to the agent; backups shell out to it. Shipped
+# as-is (it is Igor Pavlov's build, not ours to Authenticode-sign).
+cp "$ROOT/installer/vendor/7za.exe" "$OUT/7za.exe"
+echo "  -> out/7za.exe"
+
 echo "Done. Binaries in out/"

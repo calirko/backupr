@@ -1,5 +1,9 @@
 import type { Context, Hono } from "hono";
-import { generateAgentCode, generateAgentToken } from "../lib/agent";
+import {
+	generateAgentCode,
+	generateAgentToken,
+	installCommands,
+} from "../lib/agent";
 import { getLatestAgentVersion, isOutdated } from "../lib/agent-release";
 import { auth } from "../lib/auth";
 import { prisma } from "../lib/prisma";
@@ -202,6 +206,7 @@ export default async function agentRoutes(app: Hono) {
 			return c.json({
 				agent_code: encoded,
 				expires_at: existingCode.expires_at,
+				...installCommands(encoded),
 			});
 		}
 
@@ -219,6 +224,7 @@ export default async function agentRoutes(app: Hono) {
 		return c.json({
 			agent_code: encoded, // ← Return the Base64 wrapper
 			expires_at: newCode.expires_at,
+			...installCommands(encoded),
 		});
 	});
 

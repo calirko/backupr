@@ -14,6 +14,10 @@ mod lib;
 mod notifications;
 mod setup;
 mod update;
+#[cfg(windows)]
+mod install;
+#[cfg(windows)]
+mod service;
 
 use anyhow::Result;
 use futures_util::{SinkExt, StreamExt};
@@ -233,7 +237,7 @@ impl BackuprAgent {
         }
 
         raccoon!("[Agent] Shutdown complete");
-        std::process::exit(0);
+        Ok(())
     }
 
     async fn connect(&self) -> Result<()> {
@@ -1028,18 +1032,39 @@ impl BackuprAgent {
     }
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
     let args: Vec<String> = env::args().collect();
 
-    if args.len() > 1 && args[1] == "setup" {
+    // Started by the Service Control Manager. Must not be inside a tokio
+    // runtime: the dispatcher blocks this thread and builds its own.
+    #[cfg(windows)]
+    if args.get(1).map(String::as_str) == Some("service") {
+        return service::run();
+    }
+
+    tokio::runtime::Runtime::new()?.block_on(async_main(args))
+}
+
+async fn async_main(args: Vec<String>) -> Result<()> {
+    let cmd = args.get(1).map(String::as_str).unwrap_or("");
+
+    #[cfg(windows)]
+    if let Some(result) = install::run_command(cmd, &args[2.min(args.len())..]).await {
+        if let Err(e) = result {
+            eprintln!("\n  {e:#}\n");
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+
+    if cmd == "setup" {
         if args.len() < 3 {
             eprintln!("\x1b[31m[Setup] Usage: agent setup <agentCode>\x1b[0m");
             std::process::exit(1);
         }
         setup::run_setup(&args[2]).await?;
         Ok(())
-    } else if args.len() > 1 && args[1] == "apply-update" {
+    } else if cmd == "apply-update" {
         // Invoked by run_update() as a helper process.
         // Usage: agent apply-update <service> <agent_new_path> [<tray_new_path>]
         if args.len() < 4 {
@@ -1053,9 +1078,18 @@ async fn main() -> Result<()> {
         let tray_tmp_buf: Option<std::path::PathBuf> = args.get(4).map(std::path::PathBuf::from);
         let tray_tmp = tray_tmp_buf.as_deref();
         update::run_apply_update_helper(service, agent_tmp, tray_tmp)
+    } else if cmd == "help" || cmd == "--help" || cmd == "-h" {
+        #[cfg(windows)]
+        println!("{}", install::usage());
+        #[cfg(not(windows))]
+        println!("Usage: agent [setup <agentCode>]");
+        Ok(())
     } else {
         update::cleanup_stale_artifacts();
         let agent = BackuprAgent::new().await?;
-        agent.start().await
+        agent.start().await?;
+        // Tasks still running (an in-flight backup) must not keep the
+        // process alive after a shutdown request.
+        std::process::exit(0);
     }
 }

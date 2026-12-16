@@ -2,59 +2,56 @@
 
 ### Windows
 
-Paste this into PowerShell (as Administrator). It works on everything from PowerShell 2.0 /
-Windows 7 up - it never calls `Invoke-WebRequest`/`Invoke-RestMethod` (PS3+ only) or references
-a TLS enum member (missing on pre-.NET-4.5), and it auto-selects the right installer for your
-PowerShell version:
+In the web UI, open an agent's **Agent Code** dialog and copy the install command. Paste it into
+PowerShell **as Administrator**. It looks like this:
 
 ```powershell
-Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned; try { [Net.ServicePointManager]::SecurityProtocol = 3072 } catch { try { [Net.ServicePointManager]::SecurityProtocol = 3840 } catch {} }; $base = "https://cdn.jsdelivr.net/gh/calirko/backupr@main/apps/agent/scripts"; $wc = New-Object Net.WebClient; $wc.Encoding = [Text.Encoding]::UTF8; $script = if ($PSVersionTable -and $PSVersionTable.PSVersion.Major -ge 5) { "$base/setup.ps1" } else { "$base/setup-fallback.ps1" }; iex $wc.DownloadString($script)
+curl.exe -fLo $env:TEMP\backupr.exe https://<your-server>/api/i; & $env:TEMP\backupr.exe install <agentCode>
 ```
 
-The whole thing is one line (statements joined with `;`) on purpose: pasting a multi-line
-snippet into `powershell.exe`'s legacy console host - especially over RDP - can execute the
-lines out of order or interleaved, since paste is simulated as keystrokes rather than delivered
-atomically. That leaves `$wc` still `$null` when `$wc.DownloadString(...)` runs, producing
-"Não é possível chamar um método em uma expressão de valor nula" / "Cannot call a method on a
-null-valued expression." Keeping it a single statement makes the paste order irrelevant.
+That downloads the bootstrap from your own Backupr server and runs it. The bootstrap is the agent
+exe itself. `install` picks the right build for the machine (x64/x86, Windows 10+ or Windows 7),
+downloads it, the tray app and 7-Zip (`7za.exe`) from the server, checks each one against the
+release signing key, registers the `backupr-agent` Windows service, pairs it with the code, and
+starts it. It's safe to run again: it repairs and upgrades in place, and migrates old WinSW installs
+to the native service.
 
-Why not `raw.githubusercontent.com`? It only accepts TLS 1.2+, so on old Windows the *initial*
-fetch fails before any TLS-fixing code inside the downloaded script gets a chance to run - the
-one-liner needs to negotiate TLS itself first. We fetch from jsDelivr's CDN
-(`cdn.jsdelivr.net/gh/...`) instead: it mirrors this repo automatically on every push and its
-edge (Cloudflare/Fastly) accepts a much wider TLS/cipher range, so the handshake succeeds even
-on Windows 7 with an unpatched .NET stack. `System.Net.WebClient` is used instead of
-`Invoke-WebRequest`/`irm` because those cmdlets don't exist before PowerShell 3.0, and setting
-`SecurityProtocol` via the integer literals `3072`/`3840` (Tls12 / Tls12|Tls11) avoids referencing
-enum members that don't exist on older .NET - same trick used inside `setup-fallback.ps1`.
-`$wc.Encoding` is forced to UTF-8 because `WebClient` otherwise assumes the legacy ANSI code page,
-which mangles the em dashes and box-drawing characters in the scripts and breaks parsing.
-
-The script picks `setup.ps1` (PowerShell 5.1+) or `setup-fallback.ps1` (PowerShell 2.0–4.x,
-typically Windows 7) automatically based on `$PSVersionTable`.
-
-#### No-tray install
-
-`setup-no-tray.ps1` is the same installer/service manager as `setup.ps1`, minus everything that
-downloads, registers, or runs `backupr-tray.exe` - only the headless service gets installed. Use
-it on machines where you don't want the per-user tray icon/notifications:
+Windows 7/8 and Server 2016 or older have no `curl.exe`; the dialog also gives this variant:
 
 ```powershell
-Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned; try { [Net.ServicePointManager]::SecurityProtocol = 3072 } catch { try { [Net.ServicePointManager]::SecurityProtocol = 3840 } catch {} }; $base = "https://cdn.jsdelivr.net/gh/calirko/backupr@main/apps/agent/scripts"; $wc = New-Object Net.WebClient; $wc.Encoding = [Text.Encoding]::UTF8; $script = if ($PSVersionTable -and $PSVersionTable.PSVersion.Major -ge 5) { "$base/setup-no-tray.ps1" } else { "$base/setup-fallback.ps1" }; iex $wc.DownloadString($script)
+[Net.ServicePointManager]::SecurityProtocol=3072; (New-Object Net.WebClient).DownloadFile('https://<your-server>/api/i', "$env:TEMP\backupr.exe"); & $env:TEMP\backupr.exe install <agentCode>
 ```
 
-On PowerShell 2.0-4.x (typically Windows 7/8/Server 2008 R2/2012) this falls back to
-`setup-fallback.ps1` - it's already headless/no-tray and plain-ASCII by construction, so it
-doubles as the no-tray installer for old PowerShell without any styling to strip. Old conhost
-versions on these systems don't support ANSI/VT escapes or reliably render Unicode box-drawing
-characters under `chcp 65001`, and can throw `Win32Exception 0x1F` ("A device attached to the
-system is not functioning") when `setup.ps1`/`setup-no-tray.ps1` try to use either - that's why
-those two scripts are PowerShell 5.1+ only and `setup-fallback.ps1` avoids both entirely.
+After that, manage it with the installed exe:
 
-> jsDelivr caches files for a while after a push. If you've just pushed a fix to a script under
-> `apps/agent/scripts/` and need it live immediately, purge it with:
-> `curl https://purge.jsdelivr.net/gh/calirko/backupr@main/apps/agent/scripts/setup.ps1` (and
-> again for `setup-fallback.ps1` / `setup-no-tray.ps1`).
+```powershell
+C:\ProgramData\backupr\backupr-agent.exe status          # also: start | stop | restart
+C:\ProgramData\backupr\backupr-agent.exe install <code>  # re-pair, or repair without a code
+C:\ProgramData\backupr\backupr-agent.exe install --no-tray
+C:\ProgramData\backupr\backupr-agent.exe vss on|off
+C:\ProgramData\backupr\backupr-agent.exe uninstall       # keeps config and logs
+```
+
+Service logs: `C:\ProgramData\backupr\backupr-agent.out.log` and `.err.log` (moved to `.old` past 20 MB).
+
+#### Why not a PowerShell script?
+
+We used to install with `iex (New-Object Net.WebClient).DownloadString(...)` plus `setup.ps1`. A script
+that downloads and runs executables, writes a Run key and registers a service is, to an antivirus,
+indistinguishable from a trojan downloader. ESET kept blocking it
+(`PowerShell/TrojanDownloader.Agent.NHU`), and every script edit produced a new fingerprint for its
+heuristics to catch. The installer now lives in the agent binary and nothing is piped into `iex`.
+
+#### Where the files come from
+
+The server mirrors the latest GitHub release (`GET /api/agent/dl/<asset>`, `GET /api/i` for the
+bootstrap) into a local cache (`AGENT_CACHE_DIR`, default `$TMPDIR/backupr-agent-cache`). It checks for
+a new release every 10 minutes, so a new release reaches fresh installs without touching any
+machine. Files are served exactly as published: the agent verifies every binary's `.sig` against the
+key embedded in it, so a tampered server or cache can't hand it a modified binary.
+
+`scripts/setup*.ps1` are kept for old WinSW installs and for their `diagnose` action; new installs
+don't need them.
 
 ## Building
 

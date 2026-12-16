@@ -39,16 +39,24 @@ impl From<&crate::BackupJobState> for BackupJobPayload {
 fn resolve_7z_binary() -> &'static str {
     #[cfg(target_os = "windows")]
     {
-        // Check known install paths first
-        let candidates = [
-            "C:\\Program Files\\7-Zip\\7z.exe",
-            "C:\\Program Files (x86)\\7-Zip\\7z.exe",
-        ];
+        // Next to the agent first: 7za.exe is what `agent install` ships, and
+        // 7zip\7z.exe is what the old PowerShell installer put there (it was
+        // only on PATH through the WinSW service config, which native
+        // services don't have).
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+        let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+        if let Some(dir) = exe_dir {
+            candidates.push(dir.join("7za.exe"));
+            candidates.push(dir.join("7zip").join("7z.exe"));
+        }
+        candidates.push("C:\\Program Files\\7-Zip\\7z.exe".into());
+        candidates.push("C:\\Program Files (x86)\\7-Zip\\7z.exe".into());
         for c in &candidates {
-            if Path::new(c).exists() {
-                // SAFETY: We leak a Box<str> to get a &'static str for simplicity.
-                // This runs once and the path lives for the program lifetime.
-                return Box::leak(c.to_string().into_boxed_str());
+            if c.exists() {
+                // Leaked to get a &'static str; the path lives for the program lifetime.
+                return Box::leak(c.to_string_lossy().into_owned().into_boxed_str());
             }
         }
         "7z.exe" // Fall back to PATH
@@ -1029,14 +1037,16 @@ pub fn kill_orphan_7z() {
     #[cfg(target_os = "windows")]
     {
         // /F force-kills, /T terminates the whole process tree.
-        match std::process::Command::new("taskkill")
-            .args(["/F", "/IM", "7z.exe", "/T"])
-            .output()
-        {
-            Ok(o) if o.status.success() => {
-                println!("[Backup] Killed orphaned 7z.exe process(es).");
+        for name in ["7z.exe", "7za.exe"] {
+            match std::process::Command::new("taskkill")
+                .args(["/F", "/IM", name, "/T"])
+                .output()
+            {
+                Ok(o) if o.status.success() => {
+                    println!("[Backup] Killed orphaned {} process(es).", name);
+                }
+                _ => {} // nothing running - fine
             }
-            _ => {} // nothing running - fine
         }
     }
 

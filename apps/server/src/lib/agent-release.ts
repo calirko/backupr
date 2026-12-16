@@ -1,16 +1,23 @@
-// Latest published agent version, from the same GitHub endpoint the agent's
-// self-updater uses. Cached so list requests never wait on GitHub more than
-// once an hour; failures are cached briefly and simply mean "unknown".
+// Latest published agent release, from the same GitHub endpoint the agent's
+// self-updater uses. Cached so requests never wait on GitHub more than once
+// per CACHE_MS (well under GitHub's 60 unauthenticated calls an hour);
+// failures are cached briefly and simply mean "unknown".
 
 const GITHUB_API_LATEST =
 	"https://api.github.com/repos/calirko/backupr/releases/latest";
-const CACHE_MS = 60 * 60_000;
-const FAILURE_CACHE_MS = 10 * 60_000;
+const CACHE_MS = 10 * 60_000;
+const FAILURE_CACHE_MS = 5 * 60_000;
 
-let cached: { version: string | null; expires: number } | null = null;
-let inflight: Promise<string | null> | null = null;
+export interface AgentRelease {
+	version: string;
+	/** Asset file name -> GitHub download URL. */
+	assets: Map<string, string>;
+}
 
-async function fetchLatest(): Promise<string | null> {
+let cached: { release: AgentRelease | null; expires: number } | null = null;
+let inflight: Promise<AgentRelease | null> | null = null;
+
+async function fetchLatest(): Promise<AgentRelease | null> {
 	try {
 		const res = await fetch(GITHUB_API_LATEST, {
 			headers: {
@@ -21,23 +28,36 @@ async function fetchLatest(): Promise<string | null> {
 			signal: AbortSignal.timeout(5000),
 		});
 		if (!res.ok) throw new Error(`GitHub responded ${res.status}`);
-		const { tag_name } = (await res.json()) as { tag_name?: string };
-		const version = tag_name?.replace(/^v/, "") ?? null;
-		cached = { version, expires: Date.now() + CACHE_MS };
-		return version;
+		const body = (await res.json()) as {
+			tag_name?: string;
+			assets?: { name: string; browser_download_url: string }[];
+		};
+		if (!body.tag_name) throw new Error("Release has no tag");
+		const release: AgentRelease = {
+			version: body.tag_name.replace(/^v/, ""),
+			assets: new Map(
+				(body.assets ?? []).map((a) => [a.name, a.browser_download_url]),
+			),
+		};
+		cached = { release, expires: Date.now() + CACHE_MS };
+		return release;
 	} catch (err) {
-		console.warn("[agent-release] Could not fetch latest agent version:", err);
-		cached = { version: null, expires: Date.now() + FAILURE_CACHE_MS };
+		console.warn("[agent-release] Could not fetch latest agent release:", err);
+		cached = { release: null, expires: Date.now() + FAILURE_CACHE_MS };
 		return null;
 	}
 }
 
-export async function getLatestAgentVersion(): Promise<string | null> {
-	if (cached && cached.expires > Date.now()) return cached.version;
+export async function getLatestAgentRelease(): Promise<AgentRelease | null> {
+	if (cached && cached.expires > Date.now()) return cached.release;
 	inflight ??= fetchLatest().finally(() => {
 		inflight = null;
 	});
 	return inflight;
+}
+
+export async function getLatestAgentVersion(): Promise<string | null> {
+	return (await getLatestAgentRelease())?.version ?? null;
 }
 
 /** Parses "v1.2.3" / "1.2.3-beta" the same way the agent does. */

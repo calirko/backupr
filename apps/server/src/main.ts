@@ -19,6 +19,7 @@ import generalRoutes from "./routes/general";
 import notificationRoutes from "./routes/notifications";
 import apiTokenRoutes from "./routes/api-tokens";
 import integrationRoutes from "./routes/integration";
+import agentDownloadRoutes from "./routes/agent-download";
 
 const MAX_BODY_BYTES = 1024 * 1024;
 
@@ -65,6 +66,7 @@ generalRoutes(app);
 notificationRoutes(app);
 apiTokenRoutes(app);
 integrationRoutes(app);
+agentDownloadRoutes(app);
 
 app.get("/api/agent/ws", upgradeAgentWebSocket);
 app.get("/api/web/ws", upgradeWebWebSocket);

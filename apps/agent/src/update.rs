@@ -67,7 +67,7 @@ fn verify_update_signature(data: &[u8], sig_bytes: &[u8]) -> Result<()> {
         .verify(data, &sig)
         .map_err(|_| anyhow!("Update signature does not verify against the embedded public key"))
 }
-/// Service name as registered by setup.ps1 (`$ServiceName = "backupr-agent"`).
+/// Service name, the same for native installs (`agent install`) and older WinSW ones.
 #[cfg(target_os = "windows")]
 const WINSW_SERVICE_NAME: &str = "backupr-agent";
 
@@ -156,7 +156,7 @@ pub fn tray_local_filename() -> &'static str {
 
 // ─── HTTP helpers ─────────────────────────────────────────────────────────────
 
-fn http_client() -> Result<reqwest::Client> {
+pub(crate) fn http_client() -> Result<reqwest::Client> {
     // Without timeouts a stalled request would hang forever and, for updates,
     // keep UPDATE_IN_PROGRESS set so no later update could ever run.
     reqwest::Client::builder()
@@ -179,7 +179,7 @@ async fn fetch_bytes(client: &reqwest::Client, url: &str) -> Result<Vec<u8>> {
 /// Downloads `url`, verifies it against the signature at `sig_url`, and only
 /// then writes it to `dest`. Refuses to write anything on a verification
 /// failure - an update that doesn't verify must never be applied.
-async fn download_file(
+pub(crate) async fn download_file(
     client: &reqwest::Client,
     url: &str,
     sig_url: &str,
@@ -220,7 +220,7 @@ async fn download_file(
 /// On step-3 failure the original is restored from the `.bak` file.
 /// Windows keeps a running EXE open by handle (not by name), so renaming
 /// the live binary is safe. Linux inode semantics also allow it.
-fn replace_binary(target: &Path, replacement: &Path) -> Result<()> {
+pub(crate) fn replace_binary(target: &Path, replacement: &Path) -> Result<()> {
     let filename = target
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -398,8 +398,9 @@ fn build_system_info() -> serde_json::Value {
 
 // ─── Log reading ─────────────────────────────────────────────────────────────
 
-/// Reads all WinSW log files from the agent's directory and returns their
-/// combined content, with a header line identifying each file.
+/// Reads the service log files from the agent's directory and returns their
+/// combined content, with a header line identifying each file. Native-service
+/// installs write `backupr-agent.*.log`; older WinSW installs `winsw.*.log`.
 pub fn read_agent_logs() -> String {
     let Ok(exe) = std::env::current_exe() else {
         return "Could not resolve agent directory.".to_string();
@@ -408,10 +409,13 @@ pub fn read_agent_logs() -> String {
         return "Could not resolve agent directory.".to_string();
     };
 
-    const LOG_FILES: &[&str] = &["winsw.out.log", "winsw.err.log", "winsw.wrapper.log"];
+    const NATIVE_LOGS: &[&str] = &["backupr-agent.out.log", "backupr-agent.err.log"];
+    const WINSW_LOGS: &[&str] = &["winsw.out.log", "winsw.err.log", "winsw.wrapper.log"];
+    let native = NATIVE_LOGS.iter().any(|n| dir.join(n).exists());
+    let log_files = if native { NATIVE_LOGS } else { WINSW_LOGS };
     let mut out = String::new();
 
-    for name in LOG_FILES {
+    for name in log_files {
         let path = dir.join(name);
         out.push_str(&format!("=== {} ===\n", name));
         match read_log_tail(&path, MAX_LOG_BYTES_PER_FILE) {
