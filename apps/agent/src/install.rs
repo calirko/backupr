@@ -262,6 +262,19 @@ async fn fetch_asset(
     Ok(())
 }
 
+/// Ends every other agent process: a console run, or an old version left
+/// running next to the service, would otherwise fight it for the same session.
+/// This process is spared: on a repair it is backupr-agent.exe itself.
+fn kill_other_agents() {
+    let _ = std::process::Command::new("taskkill")
+        .args(["/F", "/T", "/FI"])
+        .arg(format!("IMAGENAME eq {AGENT_EXE}"))
+        .arg("/FI")
+        .arg(format!("PID ne {}", std::process::id()))
+        .output();
+    std::thread::sleep(Duration::from_millis(500));
+}
+
 fn kill_tray() {
     let _ = std::process::Command::new("taskkill")
         .args(["/F", "/IM", TRAY_EXE, "/T"])
@@ -362,6 +375,7 @@ async fn install(args: &[String]) -> Result<()> {
     if let Some(ref svc) = existing_service {
         stop_if_running(svc)?;
     }
+    kill_other_agents();
     kill_tray();
 
     // 2. Binaries, from the server, signature-checked.

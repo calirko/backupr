@@ -8,6 +8,7 @@ macro_rules! raccoon {
 }
 
 mod backup;
+mod instance;
 mod ipc;
 mod ipc_server;
 mod lib;
@@ -1078,18 +1079,35 @@ async fn async_main(args: Vec<String>) -> Result<()> {
         let tray_tmp_buf: Option<std::path::PathBuf> = args.get(4).map(std::path::PathBuf::from);
         let tray_tmp = tray_tmp_buf.as_deref();
         update::run_apply_update_helper(service, agent_tmp, tray_tmp)
-    } else if cmd == "help" || cmd == "--help" || cmd == "-h" {
-        #[cfg(windows)]
-        println!("{}", install::usage());
-        #[cfg(not(windows))]
-        println!("Usage: agent [setup <agentCode>]");
-        Ok(())
-    } else {
+    } else if cmd.is_empty() {
+        // Exits on failure: a second agent must never start (see instance.rs).
+        // A short wait: a Linux self-update starts the new process just before
+        // the old one exits.
+        let _instance = match instance::acquire(std::time::Duration::from_secs(10)) {
+            Ok(guard) => guard,
+            Err(e) => {
+                eprintln!("\x1b[31m[Agent] {e:#}\x1b[0m");
+                std::process::exit(1);
+            }
+        };
         update::cleanup_stale_artifacts();
         let agent = BackuprAgent::new().await?;
         agent.start().await?;
         // Tasks still running (an in-flight backup) must not keep the
         // process alive after a shutdown request.
         std::process::exit(0);
+    } else {
+        // Anything else is a typo or a command from a newer version. Never
+        // fall back to running the agent: older builds did, and that started
+        // a second agent next to the service (e.g. for `status`).
+        let known = cmd == "help" || cmd == "--help" || cmd == "-h";
+        if !known {
+            eprintln!("Unknown command: {cmd}\n");
+        }
+        #[cfg(windows)]
+        println!("{}", install::usage());
+        #[cfg(not(windows))]
+        println!("Usage: agent              run the agent\n       agent setup <agentCode>");
+        std::process::exit(if known { 0 } else { 2 });
     }
 }

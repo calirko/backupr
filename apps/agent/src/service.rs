@@ -77,6 +77,19 @@ fn run_service() -> Result<()> {
         });
     };
 
+    // A restart can start this process while the previous one is still
+    // exiting, so wait a little for its lock. Anything holding it longer is a
+    // second agent: fail, and let the SCM retry.
+    set_state(ServiceState::StartPending, 0, Duration::from_secs(35));
+    let _instance = match crate::instance::acquire(Duration::from_secs(30)) {
+        Ok(guard) => guard,
+        Err(e) => {
+            eprintln!("[Service] {e:#}");
+            set_state(ServiceState::Stopped, 1, Duration::default());
+            return Err(e);
+        }
+    };
+
     set_state(ServiceState::Running, 0, Duration::default());
 
     let runtime = tokio::runtime::Runtime::new()?;
