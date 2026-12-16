@@ -116,6 +116,7 @@ beforeAll(async () => {
 	agentRegistry.set(agentId, {
 		agentId,
 		sessionId: "s",
+		connectionId: "c",
 		status: "online",
 		lastSeen: new Date(),
 		websocket: {

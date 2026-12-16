@@ -170,13 +170,13 @@ function BackupDayChart({
 					dataKey="completed"
 					stackId="a"
 					fill="var(--color-completed)"
-					radius={[0, 0, 2, 2]}
+					radius={0}
 				/>
 				<Bar
 					dataKey="failed"
 					stackId="a"
 					fill="var(--color-failed)"
-					radius={[2, 2, 0, 0]}
+					radius={0}
 				/>
 			</BarChart>
 		</ChartContainer>

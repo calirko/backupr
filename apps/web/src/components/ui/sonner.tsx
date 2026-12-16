@@ -55,6 +55,10 @@ const Toaster = ({ ...props }: ToasterProps) => {
 				classNames: {
 					toast: "cn-toast dynround",
 					description: "opacity-80",
+					// sonner hardcodes 4px / 50% on these; its selectors outrank .dynround
+					actionButton: "rounded-(--dyn-radius)!",
+					cancelButton: "rounded-(--dyn-radius)!",
+					closeButton: "rounded-(--dyn-radius)!",
 				},
 			}}
 			{...props}

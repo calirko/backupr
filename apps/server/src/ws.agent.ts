@@ -29,6 +29,12 @@ interface BackupJob {
 export interface AgentState {
 	agentId: string;
 	sessionId: string;
+	/**
+	 * Identifies the connection that owns this entry. hono's Bun adapter wraps
+	 * the socket in a fresh WSContext for every event, so the `ws` handed to
+	 * onClose is never the object stored here: compare this id, not sockets.
+	 */
+	connectionId: string;
 	status: "online" | "offline";
 	lastSeen: Date;
 	websocket: WebSocket;
@@ -217,6 +223,8 @@ export default upgradeWebSocket((c) => {
 	const token =
 		c.req.header("Authorization")?.replace(/^Bearer\s+/i, "") ||
 		c.req.query("token");
+	const connectionId = crypto.randomUUID();
+	let closed = false;
 	let agentId: string | null = null;
 	let sessionId: string | null = null;
 	let recoveryDone = false;
@@ -272,6 +280,10 @@ export default upgradeWebSocket((c) => {
 				include: { agent: true },
 			});
 
+			// The socket may have closed while we awaited the DB; registering it
+			// now would leave a dead entry that shows online and takes backups.
+			if (closed) return;
+
 			if (!session) {
 				console.warn("[ws agent] Connection rejected: invalid token");
 				send(ws as unknown as WebSocket, {
@@ -303,7 +315,7 @@ export default upgradeWebSocket((c) => {
 			// agent_status/backup_status frames. The onClose race guard below
 			// ensures the superseded socket won't clobber the new registry entry.
 			const previous = agentRegistry.get(agentId);
-			if (previous && previous.websocket !== (ws as unknown as WebSocket)) {
+			if (previous && previous.connectionId !== connectionId) {
 				if (previous.sessionId !== sessionId) {
 					console.warn(
 						`[ws agent] Agent ${agentId} connected from session ${sessionId} while session ${previous.sessionId} was online - two machines share this agent`,
@@ -325,6 +337,7 @@ export default upgradeWebSocket((c) => {
 			agentRegistry.set(agentId, {
 				agentId,
 				sessionId,
+				connectionId,
 				status: "online",
 				lastSeen: new Date(),
 				websocket: ws as unknown as WebSocket,
@@ -339,6 +352,9 @@ export default upgradeWebSocket((c) => {
 					info: { ...existingInfo, ip: clientIp },
 				},
 			});
+
+			// onClose already ran and cleaned up; don't start timers it can't stop.
+			if (closed) return;
 
 			console.log(
 				`[ws agent] Agent connected: ${session.agent.name} (${agentId})`,
@@ -547,7 +563,8 @@ export default upgradeWebSocket((c) => {
 			}
 		},
 
-		onClose: async (_event, ws) => {
+		onClose: async (_event, _ws) => {
+			closed = true;
 			if (recoveryFallbackId) clearTimeout(recoveryFallbackId);
 			if (pingIntervalId) {
 				clearInterval(pingIntervalId);
@@ -563,7 +580,7 @@ export default upgradeWebSocket((c) => {
 				// make it invisible to command dispatch (sendToAgent) while it
 				// keeps happily heartbeating.
 				const state = agentRegistry.get(agentId);
-				const isCurrent = state?.websocket === (ws as unknown as WebSocket);
+				const isCurrent = state?.connectionId === connectionId;
 				if (isCurrent) {
 					agentRegistry.delete(agentId);
 					console.log(`[ws agent] Agent disconnected: ${agentId}`);
