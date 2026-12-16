@@ -24,7 +24,7 @@ export const BOOTSTRAP_ASSET = "backupr-agent-i686-win7-windows.exe";
 const CACHE_DIR =
 	process.env.AGENT_CACHE_DIR ?? join(tmpdir(), "backupr-agent-cache");
 const MAX_ASSET_BYTES = 200 * 1024 * 1024;
-const DOWNLOAD_TIMEOUT_MS = 5 * 60_000;
+const DOWNLOAD_TIMEOUT_MS = 2 * 60_000;
 /** Release assets only: no paths, nothing GitHub didn't publish. */
 const ASSET_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 
@@ -58,18 +58,33 @@ async function download(url: string, dest: string): Promise<void> {
 		headers: { "User-Agent": "backupr-server" },
 		signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
 	});
-	if (!res.ok || !res.body) throw new Error(`GitHub responded ${res.status}`);
+	if (!res.ok) throw new Error(`GitHub responded ${res.status}`);
 	const length = Number(res.headers.get("content-length") ?? 0);
 	if (length > MAX_ASSET_BYTES) throw new Error(`Asset too large (${length} bytes)`);
 
+	// Read it all first: the abort signal reliably covers a stalled body read,
+	// while streaming a Response into Bun.write could hang for good (seen on
+	// Bun 1.3), leaving every later request waiting on that download.
+	const bytes = new Uint8Array(await res.arrayBuffer());
+	if (bytes.byteLength > MAX_ASSET_BYTES) {
+		throw new Error(`Asset too large (${bytes.byteLength} bytes)`);
+	}
 	const tmp = `${dest}.${crypto.randomUUID()}.part`;
 	try {
-		const bytes = await Bun.write(tmp, res);
-		if (bytes > MAX_ASSET_BYTES) throw new Error(`Asset too large (${bytes} bytes)`);
+		await Bun.write(tmp, bytes);
 		await rename(tmp, dest);
 	} finally {
 		await rm(tmp, { force: true });
 	}
+}
+
+/** Rejects if `promise` takes longer than `ms`, so nothing waits forever. */
+function withDeadline<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const deadline = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => reject(new Error(`${what} timed out`)), ms);
+	});
+	return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
 }
 
 /** Local path of `asset` from the latest release, mirrored on first use. */
@@ -85,12 +100,16 @@ async function cachedAsset(asset: string): Promise<string | null> {
 	const key = `${release.version}/${asset}`;
 	let pending = inflight.get(key);
 	if (!pending) {
-		pending = (async () => {
-			await mkdir(dir, { recursive: true });
-			await pruneOldVersions(release.version);
-			await download(url, path);
-			return path;
-		})().finally(() => inflight.delete(key));
+		pending = withDeadline(
+			(async () => {
+				await mkdir(dir, { recursive: true });
+				await pruneOldVersions(release.version);
+				await download(url, path);
+				return path;
+			})(),
+			DOWNLOAD_TIMEOUT_MS + 10_000,
+			`Mirroring ${asset}`,
+		).finally(() => inflight.delete(key));
 		inflight.set(key, pending);
 	}
 	return pending;

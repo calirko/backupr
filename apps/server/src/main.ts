@@ -84,6 +84,9 @@ scheduler.start();
 export default {
 	port: 5174,
 	fetch: app.fetch,
+	// Bun closes connections idle for 10s by default; the first request for
+	// an agent binary waits while it is mirrored from GitHub (routes/agent-download.ts).
+	idleTimeout: 120,
 	websocket,
 	maxRequestBodySize: MAX_BODY_BYTES * 2,
 };
